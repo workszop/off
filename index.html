@@ -108,7 +108,7 @@
       .title small { display: none; }
       .dock { bottom: calc(8px + env(safe-area-inset-bottom, 0px)); justify-content: center; }
     }
-    button[data-party]:disabled { opacity: .45; cursor: progress; }
+    .group button:disabled, .group button[aria-busy="true"] { opacity: .45; cursor: progress; }
   </style>
   <script type="importmap">
     {
@@ -128,7 +128,7 @@
         "./src/office3d/margo-chat.js": "./src/office3d/margo-chat.js?v=6e98f42b",
         "./src/office3d/materials.js": "./src/office3d/materials.js?v=f794623d",
         "./src/office3d/nav.js": "./src/office3d/nav.js?v=05447e3e",
-        "./src/office3d/office.js": "./src/office3d/office.js?v=101bce27",
+        "./src/office3d/office.js": "./src/office3d/office.js?v=28bcbd17",
         "./src/office3d/outline.js": "./src/office3d/outline.js?v=bb29f33d",
         "./src/office3d/party.js": "./src/office3d/party.js?v=e09af2c9",
         "./src/office3d/posters.js": "./src/office3d/posters.js?v=db711c3a",
@@ -140,7 +140,7 @@
         "./src/office3d/stage.js": "./src/office3d/stage.js?v=57ad0801",
         "./src/office3d/view.js": "./src/office3d/view.js?v=730a0ec2",
         "./src/characters3d/showcase.js": "./src/characters3d/showcase.js?v=dd5c84ce",
-        "./src/characters3d/standee.js": "./src/characters3d/standee.js?v=1daf4398"
+        "./src/characters3d/standee.js": "./src/characters3d/standee.js?v=831542d3"
       }
     }
   </script>
@@ -213,6 +213,6 @@
     <p class="margo-note">Margo is an AI. Her replies are generated and can be wrong.</p>
   </section>
 
-  <script type="module" src="src/office3d/office.js?v=101bce27"></script>
+  <script type="module" src="src/office3d/office.js?v=28bcbd17"></script>
 </body>
 </html>

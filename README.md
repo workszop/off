@@ -52,9 +52,10 @@ python3 -m http.server 8000   # then open http://localhost:8000
   *Tap the glass* makes everyone look up.
 - **Dancing.** Turn on Party (or press P): stationary characters use their
   own eight-pose dance sprites, printed front and back for full turns.
-  Moving characters retain their normal walk;
-  turning Party off restores normal behaviour. The original idle/walk art
-  is unchanged. Dance source strips live in `assets/sprites/dance-sources/`;
+  Moving characters retain their normal walk. The dance art loads on the
+  first click (the button is busy meanwhile), and if some of it fails to
+  arrive the next click tries again. Turning Party off restores normal
+  behaviour. The original idle/walk art is unchanged. Dance source strips live in `assets/sprites/dance-sources/`;
   rebuild only the dance frames with `python3 tools/build-dance-sprites.py`.
 - **Carrying things.** Andy, Jazz, Olex and Margo sometimes hold cups while
   standing at the coffee station or café table. Near the printer they may

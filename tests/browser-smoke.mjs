@@ -21,10 +21,18 @@ const MIME = {
 };
 
 const missingRequests = [];
+const requested = [];           // every path asked for, in order
+const failures = new Map();     // path -> how many more times to answer 503
 const server = createServer((request, response) => {
   const rawPath = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
   const relativePath = rawPath === '/' ? 'index.html' : rawPath.slice(1);
   const filePath = normalize(join(ROOT, relativePath));
+  requested.push(relativePath);
+  if (failures.get(relativePath) > 0) {
+    failures.set(relativePath, failures.get(relativePath) - 1);
+    response.writeHead(503, { 'Cache-Control': 'no-store' }).end('Failed on purpose');
+    return;
+  }
   if (!filePath.startsWith(ROOT) || !existsSync(filePath) || !statSync(filePath).isFile()) {
     missingRequests.push(rawPath);
     response.writeHead(404).end('Not found');
@@ -377,10 +385,25 @@ try {
   })()`);
   const before_ = await partyState();
   assert.deepEqual([before_.on, before_.pressed, before_.stuff, before_.light.every(i => i === 0)], [false, 'false', false, true], 'No party until asked for');
-  // The button only comes alive once every dance frame has arrived.
-  await cdp.evaluate(`window.__office.partyReady.then(() => new Promise(r => setTimeout(r, 0)))`);
-  assert.equal(await cdp.evaluate(`document.querySelector('[data-party]').disabled`), false, 'Party is available once the dance art has loaded');
+  // The dance art is fetched on the first click, not before. One frame fails
+  // twice here: the party does not start, and the next click gets that frame
+  // (and only that one) and starts it.
+  await cdp.evaluate(`window.__office.artReady.then(() => new Promise(r => setTimeout(r, 0)))`);
+  assert.equal(await cdp.evaluate(`document.querySelector('[data-party]').disabled`), false, 'Party is available once the standing art has loaded');
+  const danceRequests = () => requested.filter(path => /_dance_/.test(path));
+  assert.deepEqual(danceRequests(), [], 'No dance art is fetched before a party');
+  const flaky = 'assets/sprites/zine/andy/front_dance_03.webp';
+  failures.set(flaky, 2);
+  const partyButton = () => cdp.evaluate(`(() => { const b = document.querySelector('[data-party]'); return { on: window.__office.partyOn, busy: b.getAttribute('aria-busy') }; })()`);
   await cdp.evaluate(`document.querySelector('[data-party]').click()`);
+  assert.deepEqual(await partyButton(), { on: false, busy: 'true' }, 'The Party button is busy while the dance art loads');
+  await retry(async () => { if ((await partyButton()).busy) throw new Error('The dance art is still loading'); }, 30000);
+  assert.deepEqual(await partyButton(), { on: false, busy: null }, 'With a frame missing the party does not start');
+  assert.equal(danceRequests().filter(path => path === flaky).length, 2, 'A failed drawing is tried twice');
+  const beforeRetry = danceRequests().length;
+  await cdp.evaluate(`document.querySelector('[data-party]').click()`);
+  await retry(async () => { if (!(await partyButton()).on) throw new Error('The party has not started'); }, 30000);
+  assert.deepEqual(danceRequests().slice(beforeRetry), [flaky], 'The next click fetches only the drawing that was missing');
   // Freeze the cast in place for a beat so the party's dedicated dance loop
   // can be observed without a walker skating through the frames.
   await cdp.evaluate(`window.__office.step(40)`);
@@ -513,7 +536,7 @@ try {
     if ((await cdp.evaluate(`window.__office.show`)) !== 'xmas') throw new Error('Christmas has not started');
   });
   await stepUntil(`${fourOn('xmas')} && o.sim.state.show.beat === 'play'`, 'four carol singers on their marks');
-  await cdp.evaluate(`window.__office.step(0.2)`);
+  await cdp.evaluate(`window.__office.step(1)`);   // the last to arrive needs a moment to stop walking
   const carols = await xmasState();
   assert.deepEqual([carols.show, carols.sim, carols.body, carols.pressed, carols.party], ['xmas', 'xmas', 'xmas', 'true', false], 'The Christmas button starts the show');
   assert.deepEqual(carols.acts, ['andy:xmas', 'jazz:xmas', 'margo:xmas', 'olex:xmas'], 'All four sing on their marks');
@@ -974,7 +997,8 @@ try {
 
   const runtimeErrors = cdp.events.filter(event =>
     event.method === 'Runtime.exceptionThrown'
-    || (event.method === 'Log.entryAdded' && event.params.entry.level === 'error')
+    || (event.method === 'Log.entryAdded' && event.params.entry.level === 'error'
+      && ![...failures.keys()].some(path => event.params.entry.url?.includes(path)))   // failed on purpose
     || (event.method === 'Network.loadingFailed'
       && !(event.params.canceled
         && event.params.type === 'Document'

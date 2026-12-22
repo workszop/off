@@ -256,18 +256,14 @@ const staff = cast.filter(c => c !== ghost && c !== guest);
 // back drawings follow in the background.
 const firstArt = Promise.all(staff.map(c => c.standee.loadFirst()));
 const artReady = firstArt.then(() => Promise.all(staff.map(c => c.standee.loadIdle())));
-// The party's dance art comes last. The Party button stays disabled until it
-// has all arrived, so the party never starts on a half-loaded cast.
-const partyReady = artReady
-  .then(() => Promise.all(staff.map(c => c.standee.loadWalk())))
-  .then(() => Promise.all(staff.map(c => c.standee.loadDance())));
+artReady.then(() => staff.forEach(c => c.standee.loadWalk()));
+// The dance art waits for the first party (see setParty).
 const GHOST_ART_LEAD_S = 20;
 let ghostArtRequested = false;
-// The guest's standing, walking and dance drawings, fetched once. A missing
-// drawing settles too (the card then shows what it has), so nothing waits on it.
+// The guest's standing and walking drawings. Resolves to whether all arrived.
 const GUEST_ART_LEAD_S = 20;
-let guestArt = null;
-const loadGuestArt = () => (guestArt ??= guest.standee.load().then(() => guest.standee.loadDance()));
+let guestArtRequested = false;
+const loadGuestArt = () => { guestArtRequested = true; return guest.standee.load(); };
 
 const lighting = createLighting({
   scene, sun, hemi, skyMat: room.skyMat, outside, lamps, glow, panels: room.panels,
@@ -404,27 +400,49 @@ if (sound.wasOn()) {
 
 // The party: the room goes dark and the disco ball, boombox and mess appear.
 // The phase buttons keep what they were, so turning it off brings the day back.
+// The dance art loads on the first click (the button is busy meanwhile), and
+// the party starts once it is all there, never on a half-loaded cast. If some
+// of it fails to arrive, the next click tries again.
 let partyArtLoaded = false;
+let partyWanted = false;     // what was last asked for, while the art may still be loading
 const partyButtons = document.querySelectorAll('[data-party]');
-const partyTitle = partyButtons[0]?.title ?? '';
-partyButtons.forEach(b => { b.title = 'Loading the dance art...'; });
-partyReady.then(() => {
-  partyArtLoaded = true;
-  partyButtons.forEach(b => { b.disabled = false; b.title = partyTitle; });
-});
-function setParty(on, { gesture = true } = {}) {
-  if (on && !partyArtLoaded) return;   // button and P key wait for the art
-  if (on) setShow(null);   // one or the other
-  partyOn = Boolean(on);
+artReady.then(() => partyButtons.forEach(b => { b.disabled = false; }));
+async function loadPartyArt() {
+  await artReady;
+  // The guest dances too, if he has been in; otherwise his art follows when he does.
+  const dancers = guestArtRequested ? [...staff, guest] : staff;
+  return (await Promise.all(dancers.map(c => c.standee.loadDance()))).every(Boolean);
+}
+function applyParty(on) {
+  partyOn = on;
+  showParty();
+  if (on) sound.startMusic();
+  else sound.stopMusic();
+}
+function showParty() {
   press('[data-party]', () => partyOn);
+  partyButtons.forEach(b => {
+    if (partyWanted && !partyOn) b.setAttribute('aria-busy', 'true');
+    else b.removeAttribute('aria-busy');
+  });
   document.body.dataset.partyMode = partyOn ? 'on' : 'off';
-  if (partyOn) {
-    if (gesture && !sound.enabled) setSound(true);   // the click that got us here allows it
-    sound.startMusic();
-  } else sound.stopMusic();
+}
+function setParty(on, { gesture = true } = {}) {
+  partyWanted = Boolean(on);
+  if (!partyWanted) { applyParty(false); return Promise.resolve(); }
+  setShow(null);   // one or the other
+  if (gesture && !sound.enabled) setSound(true);   // in the click itself, which allows it
+  if (partyArtLoaded) { applyParty(true); return Promise.resolve(); }
+  showParty();
+  return loadPartyArt().then(ok => {
+    partyArtLoaded ||= ok;
+    if (!partyWanted || partyOn) return;   // switched off, or a show, while it loaded
+    if (ok) applyParty(true);
+    else { partyWanted = false; showParty(); }
+  });
 }
 document.querySelectorAll('[data-party]').forEach(b => b.addEventListener('click', () => setParty(!partyOn)));
-if (params.get('party') === '1') partyReady.then(() => setParty(true, { gesture: false }));   // for screenshots and tests: no sound without a click
+if (params.get('party') === '1') artReady.then(() => setParty(true, { gesture: false }));   // for screenshots and tests: no sound without a click
 
 // Shows (shows.js): the Band, Christmas and Murder buttons put a show's set up
 // in the room. A show's art for the four humans (each the act of their own
@@ -447,11 +465,13 @@ function showShow() {
 function loadShow(key) {
   let load = showLoads.get(key);
   if (!load) {
-    load = artReady.then(() => Promise.all([
-      ...staff.map(c => c.standee.loadAct(SHOWS[key].roles[c.type]?.act)),
+    load = artReady.then(async () => {
+      const loads = staff.map(c => c.standee.loadAct(SHOWS[key].roles[c.type]?.act));
       // The guest comes in for a show that casts him: his walk-in art too.
-      guest && SHOWS[key].roles[guest.type] && Promise.all([loadGuestArt(), guest.standee.loadAct(SHOWS[key].roles[guest.type].act)]),
-    ]));
+      const guestRole = guest && SHOWS[key].roles[guest.type];
+      if (guestRole) loads.push(loadGuestArt(), guest.standee.loadAct(guestRole.act));
+      if (!(await Promise.all(loads)).every(Boolean)) throw new Error(`Some of the ${key} art did not arrive`);
+    });
     showLoads.set(key, load);
     // A failed load can be tried again with the next click.
     load.catch(() => { showLoads.delete(key); if (showWanted === key) showWanted = null; showShow(); });
@@ -469,6 +489,7 @@ function setShow(key, { gesture = true } = {}) {
     sound.stopMusic();
   }
   if (!next) { showShow(); return Promise.resolve(); }
+  if (partyWanted && !partyOn) { partyWanted = false; showParty(); }   // a party still loading gives way
   if (gesture && !sound.enabled) setSound(true);   // in the click itself, which allows it
   const load = loadShow(next);
   showShow();
@@ -847,7 +868,7 @@ function frame(dt, draw = true) {
       ghost.standee.load();
     }
   }
-  if (guest && !guestArt && sim.guestDueIn() < GUEST_ART_LEAD_S) loadGuestArt();
+  if (guest && !guestArtRequested && sim.guestDueIn() < GUEST_ART_LEAD_S) loadGuestArt();
   showEvents();
   props.update(sim.state, sim.time, dt);
   party.update(partyOn, sim.time, dt, sound.enabled && sound.musicWanted ? sound.beat() : null);
@@ -954,7 +975,7 @@ firstArt.then(() => document.getElementById('loading')?.remove());
 
 // Debug / test hook.
 window.__office = {
-  partyReady,
+  artReady,
   scene, camera, controls, cast, nav, sim, daylog, sound, tapGlass, spots: sim.spots, setPhase, setFocus, setDirector,
   outline, director, get directing() { return directing; }, get shot() { return director.shot; },
   party, setParty, get partyOn() { return partyOn; },

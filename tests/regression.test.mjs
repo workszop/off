@@ -236,11 +236,11 @@ test('no unused artwork is shipped', () => {
 test('standee art loads idle drawings first and can be deferred', () => {
   const source = read('src/characters3d/standee.js');
   assert.match(source, /autoLoad = true/, 'createStandee takes an autoLoad option');
-  assert.match(source, /load: \(\) => loadIdle\(\)\.then\(loadWalk\)/, 'load() fetches idle frames before walk frames');
+  assert.match(source, /load: \(\) => loadIdle\(\)\.then\(idle => loadWalk\(\)/, 'load() fetches idle frames before walk frames');
   const office = read('src/office3d/office.js');
   assert.match(office, /createStandee\(c\.type, \{ autoLoad: false \}\)/, 'the office stages the art itself');
   assert.match(office, /staff\.map\(c => c\.standee\.loadIdle\(\)\)/);
-  assert.match(source, /loadFirst = \(\) => \(firstLoad \?\?= loadFrames\(\['idle'\], \['front'\]\)\)/, 'the first stage is the front idle only');
+  assert.match(source, /loadFirst = \(\) => once\('first', \(\) => loadFrames\(\['idle'\], \['front'\]\)\)/, 'the first stage is the front idle only');
   assert.match(office, /firstArt\.then\(\(\) => document\.getElementById\('loading'\)\?\.remove\(\)\)/, 'the office opens on the front drawings');
   assert.match(office, /artReady = firstArt\.then\(/, 'the other standing views load after the first');
   assert.match(office, /ghostDueIn\(\) < GHOST_ART_LEAD_S/, "the ghost's art waits until a visit is near");
@@ -854,8 +854,9 @@ test('party mode is wired in: look, moon, boombox, button, key and URL', () => {
   assert.match(office, /params\.get\('party'\) === '1'/, '?party=1');
   assert.match(office, /sound\.duck\(open \? 0\.3 : 1\)/, 'music ducks while Margo is listened to');
   assert.match(read('index.html'), /<button data-party aria-pressed="false" disabled/, 'the Party button starts disabled');
-  assert.match(office, /if \(on && !partyArtLoaded\) return;/, 'Party waits for the dance art');
-  assert.match(office, /partyReady\.then\(\(\) => setParty\(true/, '?party=1 waits for the dance art');
+  assert.match(office, /artReady\.then\(\(\) => setParty\(true/, '?party=1 waits for the standing art');
+  assert.equal(office.match(/\.loadDance\(/g).length, 1, 'the dance art is asked for in one place');
+  assert.match(office, /async function loadPartyArt\(\) \{[^}]*loadDance\(/, 'and that is the party');
 });
 
 // ---- Band show: set, look and track ----
@@ -996,7 +997,7 @@ test('the band track keeps time with the band art; Party keeps its own beat', as
 test('the Band button runs the show; a show and the party never overlap', () => {
   const office = read('src/office3d/office.js');
   assert.match(read('index.html'), /<button data-show="band" aria-pressed="false" disabled[^>]*>Band<\/button>/, 'the Band button starts disabled');
-  assert.match(office, /^\s*if \(on\) setShow\(null\);/m, 'Party stops the show first');
+  assert.match(office, /^function setParty\([\s\S]*?^\s*setShow\(null\);[\s\S]*?applyParty\(true\)/m, 'Party stops the show first');
   assert.match(office, /^\s*if \(partyOn\) setParty\(false\);/m, 'a show turns the party off first');
   assert.match(office, /params\.get\('show'\)/, '?show=band');
   assert.match(office, /createStage\(\{ scene/, 'the stage is in the scene');

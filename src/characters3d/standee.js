@@ -45,6 +45,9 @@
 //   Until a walk frame arrives the card shows the idle drawing instead.
 //   createStandee(type, { autoLoad: false }) loads nothing until loadIdle(),
 //   loadWalk() or load() is called (the office defers the ghost this way).
+// - A download that fails is tried once more by itself. If that fails too,
+//   the load resolves to false and forgets the missing drawings, so calling
+//   it again fetches just those. Loads never reject.
 
 import * as THREE from 'three';
 
@@ -172,18 +175,24 @@ function frameNames(type) {
 // ---- Textures ----
 
 // One texture per image URL, shared by every standee that shows it.
-// `ready` turns true once the image has arrived; `done` settles either way.
+// `ready` turns true once the image has arrived; `done` resolves to whether it
+// did. A failed image gets a second try, then leaves the cache, so the next
+// request for it starts afresh.
+const RETRY_MS = 1000;
 const loader = new THREE.TextureLoader();
 const textureCache = new Map();
 function loadTexture(url) {
   let entry = textureCache.get(url);
   if (!entry) {
     entry = { tex: null, ready: false, done: null };
-    entry.done = new Promise(resolve => {
-      entry.tex = loader.load(url, () => { entry.ready = true; resolve(); }, undefined, resolve);
+    const attempt = () => new Promise(resolve => {
+      const tex = loader.load(url, () => { entry.tex = tex; entry.ready = true; resolve(true); }, undefined, () => resolve(false));
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 8;
     });
-    entry.tex.colorSpace = THREE.SRGBColorSpace;
-    entry.tex.anisotropy = 8;
+    entry.done = attempt()
+      .then(ok => ok || new Promise(resolve => setTimeout(resolve, RETRY_MS)).then(attempt))
+      .then(ok => { if (!ok) textureCache.delete(url); return ok; });
     textureCache.set(url, entry);
   }
   return entry;
@@ -236,53 +245,53 @@ export function createStandee(type, { resolve = spriteUrl, autoLoad = true } = {
   const walkNames = [...new Set(names)].filter(name => name !== 'idle');
   const textures = {};              // view -> frame name -> cache entry, filled as stages load
   for (const view of VIEWS) textures[view] = {};
+  // Resolves to true if every drawing arrived.
   function loadFrames(frames, views = VIEWS) {
     const pending = [];
     for (const view of views) for (const name of frames) {
-      textures[view][name] ??= loadTexture(resolve(type, view, name));
-      pending.push(textures[view][name].done);
+      const entry = (textures[view][name] ??= loadTexture(resolve(type, view, name)));
+      pending.push(entry.done.then(ok => {
+        if (!ok && textures[view][name] === entry) delete textures[view][name];
+        return ok;
+      }));
     }
-    return Promise.all(pending);
+    return allLoaded(pending);
   }
-  let idleLoad, walkLoad;
-  let danceLoad;
-  const propLoads = new Map();
-  const actLoads = new Map();
+  const allLoaded = pending => Promise.all(pending).then(results => results.every(Boolean));
+  // One promise per stage, kept while it is loading and once it has succeeded.
+  const loads = new Map();
+  function once(key, load) {
+    let pending = loads.get(key);
+    if (!pending) {
+      pending = load().then(ok => { if (!ok) loads.delete(key); return ok; });
+      loads.set(key, pending);
+    }
+    return pending;
+  }
   // The front standing drawing alone is enough to put a character on screen;
   // ready() shows it in place of a side or back drawing that has not arrived.
-  let firstLoad;
-  const loadFirst = () => (firstLoad ??= loadFrames(['idle'], ['front']));
-  const loadIdle = () => (idleLoad ??= loadFrames(['idle']));
-  const loadWalk = () => (walkLoad ??= loadFrames(walkNames));
+  const loadFirst = () => once('first', () => loadFrames(['idle'], ['front']));
+  const loadIdle = () => once('idle', () => loadFrames(['idle']));
+  const loadWalk = () => once('walk', () => loadFrames(walkNames));
   // Dance artwork is a paired front/back loop. Keeping this request separate
   // means normal office viewing never pays for frames used only during a party.
   // Load the idle back as part of this promise too, so an autoLoad:false
   // standee never exposes a blank rear face while dance art is arriving.
-  const loadDance = () => (danceLoad ??= Promise.all([
+  const loadDance = () => once('dance', () => allLoaded([
     loadFrames(DANCE_FRAMES, ['front', 'back']),
     loadFrames(['idle'], ['back']),
   ]));
   const loadProp = prop => {
     if (NO_PROPS.includes(type) || !PROP_FRAMES.includes(prop)) return Promise.resolve(false);
-    let pending = propLoads.get(prop);
-    if (!pending) {
-      pending = loadFrames([prop]).then(() => true);
-      propLoads.set(prop, pending);
-    }
-    return pending;
+    return once(`prop:${prop}`, () => loadFrames([prop]));
   };
   // An act is a paired front/back loop like the dance, fetched only when a
   // show asks for it. The ghost has no act art and requests none.
   const actFor = name => (type === 'ghost' || !Object.hasOwn(ACT_LOOPS, name) ? null : ACT_LOOPS[name]);
   const loadAct = name => {
     const act = actFor(name);
-    if (!act) return Promise.resolve();
-    let pending = actLoads.get(name);
-    if (!pending) {
-      pending = Promise.all([loadFrames(act.frames, act.views), loadFrames(['idle'], act.views)]).then(() => {});
-      actLoads.set(name, pending);
-    }
-    return pending;
+    if (!act) return Promise.resolve(true);   // nothing to fetch
+    return once(`act:${name}`, () => allLoaded([loadFrames(act.frames, act.views), loadFrames(['idle'], act.views)]));
   };
   // The drawing to show: the wanted frame, else the view's idle, else the
   // front idle (the first drawing to arrive), else nothing new.
@@ -420,14 +429,16 @@ export function createStandee(type, { resolve = spriteUrl, autoLoad = true } = {
       root.visible = a > 0;
     },
     // Staged loading. Each returns a promise that settles when its frames
-    // have arrived (or failed); calling again returns the same promise.
+    // have arrived (true) or failed (false); calling again returns the same
+    // promise, or tries again after a failure.
     loadFirst, loadIdle, loadWalk, loadDance, loadProp, loadAct,
-    load: () => loadIdle().then(loadWalk),
+    load: () => loadIdle().then(idle => loadWalk().then(walk => idle && walk)),
     setProp(value) {
       const prop = NO_PROPS.includes(type) || !PROP_FRAMES.includes(value) ? null : value;
+      // Called every frame: ask for the art only when the prop is picked up.
+      if (prop && prop !== state.prop) loadProp(prop);
       state.prop = prop;
       root.userData.prop = prop;
-      if (prop) loadProp(prop);
       return prop;
     },
     get prop() { return state.prop; },
