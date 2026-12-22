@@ -392,10 +392,12 @@ function setSound(on) {
   soundBtn?.setAttribute('aria-pressed', String(now));
 }
 soundBtn?.addEventListener('click', () => setSound(!sound.enabled));
-// Sound was on last visit: browsers only allow it to start after a click.
+// Sound was on last visit: browsers only allow it to start after a click. It
+// has to be `click`: a finger's pointerdown does not count, and would leave the
+// button on but silent.
 // A click on the Sound button itself is left to the button, which turns it on.
 if (sound.wasOn()) {
-  window.addEventListener('pointerdown', e => { if (!sound.enabled && !soundBtn?.contains(e.target)) setSound(true); }, { once: true });
+  window.addEventListener('click', e => { if (!sound.enabled && !soundBtn?.contains(e.target)) setSound(true); }, { once: true });
 }
 
 // The party: the room goes dark and the disco ball, boombox and mess appear.
