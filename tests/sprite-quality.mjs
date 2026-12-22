@@ -67,8 +67,9 @@ assert.ok(chromeBin, 'Chrome or Chromium is required for sprite-quality');
 const debugPort = await freePort();
 const profilePath = join(tmpdir(), 'offquarium-sprites-' + process.pid);
 const chrome = spawn(chromeBin, [
-  '--headless=new', '--no-sandbox', '--use-angle=swiftshader',
-  '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-extensions',
+  '--headless=new', '--no-sandbox',
+  ...(process.env.SMOKE_GPU ? ['--use-angle=vulkan', '--enable-features=Vulkan'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']),
+  '--ignore-gpu-blocklist', '--disable-extensions',
   '--remote-debugging-port=' + debugPort, '--user-data-dir=' + profilePath,
   '--window-size=1280,760',
   'http://127.0.0.1:' + appPort + '/characters3d.html?mode=stand&t=0',
@@ -333,7 +334,7 @@ try {
     phases[phase] = await cdp.evaluate('(() => { const office = window.__office; office.setPhase(' + JSON.stringify(phase) + '); office.step(0.5, 10); return { ready: office.ready === true, phase: document.querySelector("[data-phase][aria-pressed=true]")?.dataset.phase, cast: office.cast.map(c => c.type), visible: office.cast.filter(c => c.present && c.standee.root.visible).length }; })()');
     assert.equal(phases[phase].ready, true);
     assert.equal(phases[phase].phase, phase);
-    assert.equal(phases[phase].cast.length, 5);
+    assert.deepEqual(phases[phase].cast, ['andy', 'jazz', 'olex', 'ghost', 'margo', 'mrt']);
     const phaseShot = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true }, 15000);
     writeFileSync(join(OUT, 'office-' + phase + '.png'), Buffer.from(phaseShot.data, 'base64'));
   }

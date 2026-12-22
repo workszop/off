@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" href="data:,">
   <base href="/">
   <script type="importmap">{"imports":{"three":"/vendor/three/three.module.min.js"}}</script>
 </head>
@@ -168,7 +169,8 @@ try {
   mrt.setAct('band');
   mrt.setWild(true);
   let top = 0, left = 0, right = 0, side = 0;
-  for (let i = 0; i < 240; i++) {
+  // His whole routine, solo included, is 16 beats of the song: 7.3 s at 132 BPM.
+  for (let i = 0; i < 450; i++) {
     mrt.update(i / 60, 1 / 60, 0, camera);
     const card = cardOf(mrt);
     top = Math.max(top, card.position.y);

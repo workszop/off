@@ -1,5 +1,7 @@
 // Browser smoke test for the 3D office (index.html): real headless Chrome
 // with software WebGL, driven over the DevTools protocol. No packages needed.
+// SMOKE_GPU=1 renders on the graphics card (Vulkan) instead: much faster, and
+// free of the timeouts a slow software renderer can run into.
 
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -34,7 +36,7 @@ const server = createServer((request, response) => {
     return;
   }
   if (!filePath.startsWith(ROOT) || !existsSync(filePath) || !statSync(filePath).isFile()) {
-    missingRequests.push(rawPath);
+    if (!rawPath.startsWith('/missing-')) missingRequests.push(rawPath);   // the fixtures ask for a missing drawing on purpose
     response.writeHead(404).end('Not found');
     return;
   }
@@ -83,9 +85,8 @@ const profilePath = join(tmpdir(), `offquarium-smoke-${process.pid}`);
 const chrome = spawn(chromeBin, [
   '--headless=new',
   '--no-sandbox',
-  // Software WebGL, so the 3D office renders without a GPU.
-  '--use-angle=swiftshader',
-  '--enable-unsafe-swiftshader',
+  // Software WebGL by default, so the 3D office renders without a GPU.
+  ...(process.env.SMOKE_GPU ? ['--use-angle=vulkan', '--enable-features=Vulkan'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']),
   '--ignore-gpu-blocklist',
   '--disable-extensions',
   `--remote-debugging-port=${debugPort}`,
@@ -868,21 +869,47 @@ try {
     mobile: true,
   });
   await new Promise(resolve => setTimeout(resolve, 500));
+  // A phone gets a lean toolbar: only the title and the events. Margo's chat
+  // still opens (from a tap on her) and fits.
   const mobile = await cdp.evaluate(`(() => {
-    document.getElementById('talkMargo').click();
-    const button = document.getElementById('talkMargo').getBoundingClientRect();
+    window.__office.margoChat.open();
+    const shown = el => el.getClientRects().length > 0;
+    const events = [...document.querySelectorAll('[data-party], button[data-show]')];
     const panel = document.getElementById('margoChat').getBoundingClientRect();
     return {
       viewport: [innerWidth, innerHeight],
       horizontalOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
-      buttonOnScreen: button.right <= innerWidth && button.bottom <= innerHeight && button.width > 0,
+      eventsOnScreen: events.length === 4 && events.every(el => {
+        const box = el.getBoundingClientRect();
+        return box.width > 0 && box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
+      }),
+      desktopOnlyShown: ['[data-director]', '[data-phase]', '[data-focus]', '[data-spin]', '[data-action="tap"]', '#talkMargo', '#soundToggle', '#logToggle']
+        .filter(sel => [...document.querySelectorAll(sel)].some(shown)),
       panelFits: panel.left >= 0 && panel.right <= innerWidth && panel.bottom <= innerHeight,
     };
   })()`);
   assert.deepEqual(mobile.viewport, [390, 844]);
   assert.equal(mobile.horizontalOverflow, false);
-  assert.equal(mobile.buttonOnScreen, true);
+  assert.equal(mobile.eventsOnScreen, true, 'The event buttons are on a phone screen');
+  assert.deepEqual(mobile.desktopOnlyShown, [], 'The other controls are left out on a phone');
   assert.equal(mobile.panelFits, true);
+
+  // The standee fixture pages check themselves and report in #result.
+  for (const fixture of ['act-runtime', 'prop-runtime']) {
+    const target = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?${encodeURIComponent(`http://127.0.0.1:${appPort}/tests/${fixture}.html`)}`, { method: 'PUT' })).json();
+    const fixturePage = new Cdp(target.webSocketDebuggerUrl);
+    try {
+      const result = await retry(async () => {
+        const found = await fixturePage.evaluate(`(() => { const r = document.getElementById('result'); return r && { status: r.dataset.status, text: r.textContent }; })()`);
+        if (!found || found.status === 'pending') throw new Error(`${fixture} has not finished`);
+        return found;
+      }, 60000);
+      assert.equal(result.status, 'pass', `${fixture}: ${result.text}`);
+    } finally {
+      fixturePage.close();
+      await fetch(`http://127.0.0.1:${debugPort}/json/close/${target.id}`).catch(() => {});
+    }
+  }
 
   // The band from the default camera, and from behind after a drag that
   // orbits the camera half way round, in a page of its own (?show=band,

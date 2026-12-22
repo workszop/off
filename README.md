@@ -271,6 +271,7 @@ The tests use Node and Chrome directly, with no installed packages:
 npm run check          # JavaScript syntax (every script, found by folder) and script stamps
 npm test               # data, the simulation, character art, local assets, page wiring
 npm run test:browser   # the office in real headless Chrome (software WebGL)
+SMOKE_GPU=1 npm run test:browser   # the same on the graphics card (Vulkan): faster, for slow software WebGL
 npm run verify         # all of the above
 npm run test:worker    # the chat proxy (run npm install in worker/margo first)
 ```
