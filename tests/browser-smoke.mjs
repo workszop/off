@@ -883,8 +883,12 @@ try {
         const box = el.getBoundingClientRect();
         return box.width > 0 && box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
       }),
-      desktopOnlyShown: ['[data-director]', '[data-phase]', '[data-focus]', '[data-spin]', '[data-action="tap"]', '#talkMargo', '#soundToggle', '#logToggle']
+      desktopOnlyShown: ['[data-director]', '[data-phase]', '[data-focus]', '[data-spin]', '[data-action="tap"]', '#talkMargo', '#logToggle']
         .filter(sel => [...document.querySelectorAll(sel)].some(shown)),
+      soundOnScreen: (() => {
+        const box = document.getElementById('soundToggle').getBoundingClientRect();
+        return box.width > 0 && box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
+      })(),
       panelFits: panel.left >= 0 && panel.right <= innerWidth && panel.bottom <= innerHeight,
     };
   })()`);
@@ -892,6 +896,15 @@ try {
   assert.equal(mobile.horizontalOverflow, false);
   assert.equal(mobile.eventsOnScreen, true, 'The event buttons are on a phone screen');
   assert.deepEqual(mobile.desktopOnlyShown, [], 'The other controls are left out on a phone');
+  assert.equal(mobile.soundOnScreen, true, 'The Sound button is on a phone screen');
+  const muted = await cdp.evaluate(`(() => {
+    const o = window.__office, button = document.getElementById('soundToggle');
+    if (!o.sound.enabled) button.click();
+    const before = [o.sound.enabled, button.getAttribute('aria-pressed')];
+    button.click();
+    return { before, after: [o.sound.enabled, button.getAttribute('aria-pressed')] };
+  })()`);
+  assert.deepEqual(muted, { before: [true, 'true'], after: [false, 'false'] }, 'The Sound button mutes on a phone');
   assert.equal(mobile.panelFits, true);
 
   // The standee fixture pages check themselves and report in #result.
