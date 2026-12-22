@@ -907,6 +907,56 @@ try {
   assert.deepEqual(muted, { before: [true, 'true'], after: [false, 'false'] }, 'The Sound button mutes on a phone');
   assert.equal(mobile.panelFits, true);
 
+  // A phone visitor who had sound on last time: the first tap on Party plays it,
+  // and once muted it stays off for the next event and the next visit. Real
+  // touches, because browsers judge by them whether audio may start.
+  await cdp.evaluate(`localStorage.setItem('offquarium.sound', 'on')`);
+  const touchTarget = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?${encodeURIComponent(`http://127.0.0.1:${appPort}/?seed=7&phase=midday&director=off`)}`, { method: 'PUT' })).json();
+  const touchPage = new Cdp(touchTarget.webSocketDebuggerUrl);
+  try {
+    await touchPage.open();
+    await touchPage.send('Page.enable');
+    await touchPage.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await touchPage.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    const until = (expression, message) => retry(async () => {
+      if (!(await touchPage.evaluate(expression))) throw new Error(message);
+    }, 20000);
+    const officeReady = () => until(`Boolean(window.__office?.ready) && !document.querySelector('[data-party]').disabled && !document.querySelector('[data-show="band"]').disabled`, 'The phone page is not ready');
+    const tap = async selector => {
+      const point = await touchPage.evaluate(`(() => {
+        const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+        window.__tapped = false;
+        window.addEventListener('click', () => { window.__tapped = true; }, { once: true });
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      })()`);
+      await touchPage.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await touchPage.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await until('window.__tapped', `The tap on ${selector} did not click`);
+    };
+    const soundState = () => touchPage.evaluate(`[window.__office.sound.enabled, document.getElementById('soundToggle').getAttribute('aria-pressed')]`);
+    await officeReady();
+    await tap('[data-party]');
+    await until('window.__office.sound.audible', 'Remembered sound does not play after the first tap on Party');
+    await until('window.__office.partyOn', 'The party did not start on the phone');
+    await tap('#soundToggle');
+    assert.deepEqual(await soundState(), [false, 'false'], 'One tap mutes the party');
+    await tap('[data-show="band"]');
+    await until(`window.__office.show === 'band'`, 'The band did not start on the phone');
+    assert.deepEqual(await soundState(), [false, 'false'], 'Muted stays muted when a show starts');
+    await touchPage.evaluate('window.__office = null');
+    await touchPage.send('Page.reload');
+    await officeReady();
+    await tap('[data-party]');
+    await until('window.__office.partyOn', 'The party did not start after a reload');
+    assert.deepEqual(await soundState(), [false, 'false'], 'Muted stays muted on the next visit');
+    await tap('#soundToggle');
+    await until('window.__office.sound.audible', 'The Sound button does not bring the sound back');
+  } finally {
+    touchPage.close();
+    await fetch(`http://127.0.0.1:${debugPort}/json/close/${touchTarget.id}`).catch(() => {});
+    await cdp.evaluate(`localStorage.removeItem('offquarium.sound')`).catch(() => {});
+  }
+
   // The standee fixture pages check themselves and report in #result.
   for (const fixture of ['act-runtime', 'prop-runtime']) {
     const target = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?${encodeURIComponent(`http://127.0.0.1:${appPort}/tests/${fixture}.html`)}`, { method: 'PUT' })).json();

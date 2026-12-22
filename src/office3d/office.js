@@ -392,6 +392,10 @@ function setSound(on) {
   soundBtn?.setAttribute('aria-pressed', String(now));
 }
 soundBtn?.addEventListener('click', () => setSound(!sound.enabled));
+// The party and the shows turn the sound on, unless the visitor has turned it off.
+function soundForEvent() {
+  if (!sound.enabled && !sound.muted) setSound(true);
+}
 // Sound was on last visit: browsers only allow it to start after a click. It
 // has to be `click`: a finger's pointerdown does not count, and would leave the
 // button on but silent.
@@ -433,7 +437,7 @@ function setParty(on, { gesture = true } = {}) {
   partyWanted = Boolean(on);
   if (!partyWanted) { applyParty(false); return Promise.resolve(); }
   setShow(null);   // one or the other
-  if (gesture && !sound.enabled) setSound(true);   // in the click itself, which allows it
+  if (gesture) soundForEvent();   // in the click itself, which allows it
   if (partyArtLoaded) { applyParty(true); return Promise.resolve(); }
   showParty();
   return loadPartyArt().then(ok => {
@@ -492,7 +496,7 @@ function setShow(key, { gesture = true } = {}) {
   }
   if (!next) { showShow(); return Promise.resolve(); }
   if (partyWanted && !partyOn) { partyWanted = false; showParty(); }   // a party still loading gives way
-  if (gesture && !sound.enabled) setSound(true);   // in the click itself, which allows it
+  if (gesture) soundForEvent();   // in the click itself, which allows it
   const load = loadShow(next);
   showShow();
   return load.then(() => {

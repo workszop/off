@@ -76,7 +76,8 @@ python3 -m http.server 8000   # then open http://localhost:8000
 - **Follow and Spin** keep the camera on one character or turn the room.
 - **Today** is a diary of what has happened, kept in the browser for the
   day. **Sound** turns on a quiet room tone and small synthesised sounds
-  (off by default).
+  (off by default). A party or a show turns it on, unless you have turned
+  it off with the button.
 
 `office3d.html` redirects to `index.html` for old links. The earlier 2D
 version of the app is kept on the `backup` branch.

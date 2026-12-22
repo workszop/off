@@ -23,6 +23,8 @@ export function createSound() {
   const music = { want: false, track: 'party', timer: 0, step: 0, next: 0, duck: 1, kicks: [], white: null, drive: null };
   let enabled = false;
   const stored = () => { try { return localStorage.getItem(KEY) === 'on'; } catch { return false; } };
+  // Turned off with the button, now or on an earlier visit (never touched is not muted).
+  let muted = (() => { try { return localStorage.getItem(KEY) === 'off'; } catch { return false; } })();
   const store = on => { try { localStorage.setItem(KEY, on ? 'on' : 'off'); } catch { /* private mode */ } };
 
   function noiseBuffer(seconds) {
@@ -312,9 +314,14 @@ export function createSound() {
     },
     // True if the visitor had sound on last time (it still needs a click to start).
     wasOn: stored,
+    // True once the visitor has turned the sound off: events then stay silent.
+    get muted() { return muted; },
+    // On, and the browser really lets it play.
+    get audible() { return enabled && ctx?.state === 'running'; },
     setEnabled(on) {
       if (on && !start()) return false;
       enabled = on;
+      muted = !on;
       store(on);
       if (ctx) {
         if (on) ctx.resume();
