@@ -12,7 +12,7 @@
     @font-face { font-family: 'Inter'; src: url('assets/fonts/Inter-Variable.woff2') format('woff2'); font-weight: 100 900; }
     @font-face { font-family: 'Caveat'; src: url('assets/fonts/Caveat-Variable.woff2') format('woff2'); font-weight: 400 700; }
     :root {
-      --ink: #292824; --muted-ink: #77736b; --paper: #f4efe5; --paper-deep: #e9e0d2; --surface: #fffdf8;
+      --ink: #292824; --muted-ink: #77736b; --paper: #f4efe5; --paper-deep: #e9e0d2; --surface: #fffdf8; --curtain: #0b0a09;
       --coral: #d4765f; --sage: #7ba38c; --violet: #a894c7; --blue: #6aa3d8; --indigo: #5a5e9e; --ochre: #c9952e;
     }
     * { box-sizing: border-box; }
@@ -83,6 +83,9 @@
     .margo-chat form button:disabled { opacity: 0.5; cursor: progress; }
     .margo-note { margin: 0; padding: 0 14px 10px; font-size: 11px; color: var(--muted-ink); }
     .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    /* The dark between two scenes: over the room and the speech bubbles, under the controls */
+    .curtain { position: fixed; inset: 0; z-index: 6; background: var(--curtain); opacity: 0; pointer-events: none; }
+    .topbar, .dock { z-index: 7; }
     .loading { position: fixed; inset: 0; display: grid; place-items: center; font: 500 13px Inter, sans-serif; color: var(--muted-ink); }
 
     @media (max-width: 720px) {
@@ -129,25 +132,27 @@
         "./src/office3d/margo-chat.js": "./src/office3d/margo-chat.js?v=6e98f42b",
         "./src/office3d/materials.js": "./src/office3d/materials.js?v=f794623d",
         "./src/office3d/nav.js": "./src/office3d/nav.js?v=05447e3e",
-        "./src/office3d/office.js": "./src/office3d/office.js?v=c15eaa7b",
+        "./src/office3d/office.js": "./src/office3d/office.js?v=4c952ea7",
         "./src/office3d/outline.js": "./src/office3d/outline.js?v=bb29f33d",
         "./src/office3d/party.js": "./src/office3d/party.js?v=e09af2c9",
         "./src/office3d/posters.js": "./src/office3d/posters.js?v=db711c3a",
         "./src/office3d/props.js": "./src/office3d/props.js?v=c72a2f07",
         "./src/office3d/room.js": "./src/office3d/room.js?v=4d721b11",
-        "./src/office3d/shows.js": "./src/office3d/shows.js?v=46177eb2",
-        "./src/office3d/sim.js": "./src/office3d/sim.js?v=a16a0d9d",
+        "./src/office3d/shows.js": "./src/office3d/shows.js?v=054e1c50",
+        "./src/office3d/sim.js": "./src/office3d/sim.js?v=4ee240f5",
         "./src/office3d/sound.js": "./src/office3d/sound.js?v=1a3224e8",
         "./src/office3d/stage.js": "./src/office3d/stage.js?v=57ad0801",
+        "./src/office3d/transition.js": "./src/office3d/transition.js?v=acb1752c",
         "./src/office3d/view.js": "./src/office3d/view.js?v=730a0ec2",
         "./src/characters3d/showcase.js": "./src/characters3d/showcase.js?v=dd5c84ce",
-        "./src/characters3d/standee.js": "./src/characters3d/standee.js?v=831542d3"
+        "./src/characters3d/standee.js": "./src/characters3d/standee.js?v=18259c2f"
       }
     }
   </script>
 </head>
 <body>
   <canvas id="stage" aria-label="3D paper-diorama office with the cardboard cast"></canvas>
+  <div class="curtain" id="curtain" aria-hidden="true"></div>
   <div class="loading" id="loading">Setting up the office…</div>
 
   <div class="topbar">
@@ -214,6 +219,6 @@
     <p class="margo-note">Margo is an AI. Her replies are generated and can be wrong.</p>
   </section>
 
-  <script type="module" src="src/office3d/office.js?v=c15eaa7b"></script>
+  <script type="module" src="src/office3d/office.js?v=4c952ea7"></script>
 </body>
 </html>

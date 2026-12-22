@@ -1,7 +1,8 @@
 // ---- Shows ----
 // A show takes the office over until it is switched off: whatever was going
 // on stops, the set (SHOWS[key].set) goes up in the middle of the room, each
-// role walks to its mark (a `placed` role opens the show already on it) and, once someone is on theirs, the show loops
+// role walks to its mark (a `placed` role opens the show already on it, and so
+// does everyone when the show opens out of the dark, start(key, { placed })) and, once someone is on theirs, the show loops
 // through play and break. Lines and diary entries come from the entry too
 // (`lines`, `reports`), and either may be left out. One show runs at a time.
 // Members are marked `busy` with the show, the same way an office incident
@@ -49,7 +50,7 @@ export function createShows({ cast, nav, state, random, now, say, pickLine, late
     c.path = [];
     c.dest = { x: c.pos.x, z: c.pos.y, heading: null, face: null };
     show.members.push(c);
-    if (role.placed && show.opening) {
+    if ((role.placed || show.placed) && show.opening) {
       c.pos.x = mark.x;
       c.pos.y = mark.z;
       c.speed = 0;
@@ -121,12 +122,12 @@ export function createShows({ cast, nav, state, random, now, say, pickLine, late
     state.show = { key: show.key, beat: show.beat, acts };
   }
 
-  function start(key) {
+  function start(key, { placed = false } = {}) {
     const spec = Object.hasOwn(shows, key) ? shows[key] : null;
     if (current || !spec) return false;
     stopIncident();
     // A break until somebody is on their mark (see update).
-    current = { key, spec, members: [], beat: 'break', beatAt: Infinity, opening: true };
+    current = { key, spec, members: [], beat: 'break', beatAt: Infinity, opening: true, placed };
     buildSet(spec);
     const reports = spec.reports;
     if (reports?.length) record(reports[Math.floor(random() * reports.length)], { kind: 'show' });

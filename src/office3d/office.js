@@ -35,6 +35,7 @@ import { createStage } from './stage.js';
 import { createSound, hasTrack } from './sound.js';
 import { createDayLog } from './daylog.js';
 import { insideBounds, insideDistance, insetPoint, reach, eyeView, EYE_FOV } from './view.js';
+import { createTransition } from './transition.js';
 import { createDirector } from './director.js';
 import { buildEnvironment } from './environment.js';
 import { setEnvironment, contactShadow } from './materials.js';
@@ -404,20 +405,52 @@ if (sound.wasOn()) {
   window.addEventListener('click', e => { if (!sound.enabled && !soundBtn?.contains(e.target)) setSound(true); }, { once: true });
 }
 
+// Between scenes (transition.js): the party and the shows begin with everyone
+// walking out while the art loads, then a black screen behind which the scene
+// is set up: the drawings go to the graphics card and the lights and the set
+// are put where they will end up, so none of that is seen as a stutter.
+const curtain = document.getElementById('curtain');
+const transition = createTransition({
+  clearRoom: () => sim.clearRoom({ except: inPov && povHidden ? [povHidden.type] : [] }),
+  roomClear: () => sim.roomClear,
+  comeBack: () => sim.comeBack(),
+  onChange(level, phase) {
+    if (curtain) curtain.style.opacity = level;
+    if (document.body.dataset.scene !== phase) document.body.dataset.scene = phase;   // open | leaving | closing | dark | opening
+  },
+});
+const UPLOAD_BATCH = 4;       // drawings per turn, so the page stays responsive
+async function uploadDrawings(textures) {
+  for (let i = 0; i < textures.length; i += UPLOAD_BATCH) {
+    textures.slice(i, i + UPLOAD_BATCH).forEach(texture => renderer.initTexture(texture));
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+}
+// Everything that eases in is taken straight to its end.
+function settleScene() {
+  const AT_ONCE = 10;
+  lighting.update(currentPhase(), AT_ONCE);
+  party.update(partyOn, sim.time, AT_ONCE);
+  stage.update(sim.state.show, sim.time, AT_ONCE);
+}
+
 // The party: the room goes dark and the disco ball, boombox and mess appear.
 // The phase buttons keep what they were, so turning it off brings the day back.
 // The dance art loads on the first click (the button is busy meanwhile), and
-// the party starts once it is all there, never on a half-loaded cast. If some
+// the party starts once it is all there, never on a half-loaded cast: see
+// transition.js. If some
 // of it fails to arrive, the next click tries again.
 let partyArtLoaded = false;
-let partyWanted = false;     // what was last asked for, while the art may still be loading
+let partyWanted = false;     // what was last asked for, while the party may still be on its way
+let partyComing = null;      // promise of the party that is on its way
 const partyButtons = document.querySelectorAll('[data-party]');
 artReady.then(() => partyButtons.forEach(b => { b.disabled = false; }));
+// The guest dances too, if he has been in; otherwise his art follows when he does.
+const dancers = () => (guestArtRequested ? [...staff, guest] : staff);
 async function loadPartyArt() {
   await artReady;
-  // The guest dances too, if he has been in; otherwise his art follows when he does.
-  const dancers = guestArtRequested ? [...staff, guest] : staff;
-  return (await Promise.all(dancers.map(c => c.standee.loadDance()))).every(Boolean);
+  if (partyArtLoaded) return true;
+  return partyArtLoaded = (await Promise.all(dancers().map(c => c.standee.loadDance()))).every(Boolean);
 }
 function applyParty(on) {
   partyOn = on;
@@ -434,17 +467,28 @@ function showParty() {
   document.body.dataset.partyMode = partyOn ? 'on' : 'off';
 }
 function setParty(on, { gesture = true } = {}) {
+  const coming = partyWanted && !partyOn;
   partyWanted = Boolean(on);
-  if (!partyWanted) { applyParty(false); return Promise.resolve(); }
+  if (!partyWanted) {
+    if (coming) transition.cancel();
+    applyParty(false);
+    return Promise.resolve();
+  }
+  if (partyOn) return Promise.resolve();
+  if (coming) return partyComing;
   setShow(null);   // one or the other
   if (gesture) soundForEvent();   // in the click itself, which allows it
-  if (partyArtLoaded) { applyParty(true); return Promise.resolve(); }
   showParty();
-  return loadPartyArt().then(ok => {
-    partyArtLoaded ||= ok;
-    if (!partyWanted || partyOn) return;   // switched off, or a show, while it loaded
-    if (ok) applyParty(true);
-    else { partyWanted = false; showParty(); }
+  return partyComing = transition.start({
+    load: loadPartyArt(),
+    walk: gesture,
+    prepare: () => uploadDrawings(dancers().flatMap(c => c.standee.drawings('dance'))),
+    apply() {
+      applyParty(true);
+      sim.gather(PARTY_PHASE.staff);
+      settleScene();
+    },
+    fail() { partyWanted = false; showParty(); },
   });
 }
 document.querySelectorAll('[data-party]').forEach(b => b.addEventListener('click', () => setParty(!partyOn)));
@@ -457,7 +501,8 @@ if (params.get('party') === '1') artReady.then(() => setParty(true, { gesture: f
 // day, and the phase buttons keep what they were.
 const showButtons = document.querySelectorAll('button[data-show]');
 const showLoads = new Map();   // show key -> promise of its art
-let showWanted = null;         // what was last asked for, while its art may still be loading
+let showWanted = null;         // what was last asked for, while it may still be on its way
+let showComing = null;         // promise of the show that is on its way
 let showBeat = null;           // the beat the music last followed
 artReady.then(() => showButtons.forEach(b => { b.disabled = false; }));
 function showShow() {
@@ -486,7 +531,10 @@ function loadShow(key) {
 }
 function setShow(key, { gesture = true } = {}) {
   const next = key !== null && Object.hasOwn(SHOWS, key) ? key : null;
+  const coming = showWanted !== null && showWanted !== showKey;
+  if (coming && next === showWanted) return showComing;
   showWanted = next;
+  if (coming && !next) transition.cancel();
   if (next === showKey) { showShow(); return Promise.resolve(); }
   if (showKey) {
     sim.setShow(null);
@@ -497,16 +545,23 @@ function setShow(key, { gesture = true } = {}) {
   if (!next) { showShow(); return Promise.resolve(); }
   if (partyWanted && !partyOn) { partyWanted = false; showParty(); }   // a party still loading gives way
   if (gesture) soundForEvent();   // in the click itself, which allows it
-  const load = loadShow(next);
+  const load = loadShow(next).then(() => true, () => false);
   showShow();
-  return load.then(() => {
-    if (showWanted !== next || showKey) return;   // switched off, or the party, while it loaded
-    if (partyOn) setParty(false);
-    if (!sim.setShow(next)) return;
-    showKey = next;
-    showShow();
-    frontOfShow(next);
-  }, () => {});
+  const { roles } = SHOWS[next];
+  return showComing = transition.start({
+    load,
+    walk: gesture,
+    prepare: () => uploadDrawings(cast.flatMap(c => (roles[c.type] ? c.standee.drawings(roles[c.type].act) : []))),
+    apply() {
+      if (partyOn) setParty(false);
+      sim.gather(SHOWS[next].staff);
+      if (!sim.setShow(next, { placed: true })) return;
+      showKey = next;
+      showShow();
+      frontOfShow(next);
+      settleScene();
+    },
+  });
 }
 // A show is watched from the front. The director cuts there itself; a visitor
 // holding the camera is put square on to the performers, from the front wall.
@@ -861,6 +916,7 @@ const clock = new THREE.Clock();
 
 // One step of the office. `draw` false skips the rendering (fast-forward).
 function frame(dt, draw = true) {
+  transition.update(dt);
   lighting.update(currentPhase(), dt);
   updateCamera(dt);
   controls.update(dt);
@@ -899,7 +955,7 @@ function frame(dt, draw = true) {
   }
   if (povHidden) povHidden.standee.root.visible = false; // seen from inside, their own cutout would fill the view
   bubbles.sync();
-  if (!draw) return;
+  if (!draw || transition.hidden) return;
   renderer.render(scene, camera);
   outline.render(scene, camera);
   bubbles.place(camera, inPov ? povHidden : null);
@@ -985,7 +1041,7 @@ window.__office = {
   scene, camera, controls, cast, nav, sim, daylog, sound, tapGlass, spots: sim.spots, setPhase, setFocus, setDirector,
   outline, director, get directing() { return directing; }, get shot() { return director.shot; },
   party, setParty, get partyOn() { return partyOn; },
-  stage, setShow, get show() { return showKey; },
+  transition, renderer, stage, setShow, get show() { return showKey; },
   setPov, get pov() { return inPov; }, get eyes() { return povHidden?.type ?? null; },
   say: sim.say, margoChat, haunt: sim.haunt,
   // Fast-forward: simulate every frame, draw only the last one.

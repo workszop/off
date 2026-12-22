@@ -395,6 +395,25 @@ try {
   assert.deepEqual(danceRequests(), [], 'No dance art is fetched before a party');
   const flaky = 'assets/sprites/zine/andy/front_dance_03.webp';
   failures.set(flaky, 2);
+  // A scene starts after a walk to the door and a black screen (transition.js):
+  // run the office on until it is there.
+  const sceneOn = (test, label) => retry(async () => {
+    await cdp.evaluate(`window.__office.step(0.5)`);
+    if (!(await cdp.evaluate(`(() => { const o = window.__office; return ${test}; })()`))) throw new Error(label);
+  }, 30000);
+  // What the page looked like in the first frame of every phase between two scenes.
+  await cdp.evaluate(`(() => {
+    const o = window.__office;
+    window.__scenes = [];
+    const update = o.sim.update;
+    let last = null;
+    o.sim.update = dt => {
+      const phase = document.body.dataset.scene;
+      if (phase !== last) window.__scenes.push({ phase, show: o.show, dark: Number(document.getElementById('curtain').style.opacity) });
+      last = phase;
+      return update(dt);
+    };
+  })()`);
   const partyButton = () => cdp.evaluate(`(() => { const b = document.querySelector('[data-party]'); return { on: window.__office.partyOn, busy: b.getAttribute('aria-busy') }; })()`);
   await cdp.evaluate(`document.querySelector('[data-party]').click()`);
   assert.deepEqual(await partyButton(), { on: false, busy: 'true' }, 'The Party button is busy while the dance art loads');
@@ -403,7 +422,7 @@ try {
   assert.equal(danceRequests().filter(path => path === flaky).length, 2, 'A failed drawing is tried twice');
   const beforeRetry = danceRequests().length;
   await cdp.evaluate(`document.querySelector('[data-party]').click()`);
-  await retry(async () => { if (!(await partyButton()).on) throw new Error('The party has not started'); }, 30000);
+  await sceneOn('o.partyOn', 'The party has not started');
   assert.deepEqual(danceRequests().slice(beforeRetry), [flaky], 'The next click fetches only the drawing that was missing');
   // Freeze the cast in place for a beat so the party's dedicated dance loop
   // can be observed without a walker skating through the frames.
@@ -481,9 +500,7 @@ try {
   })()`);
   assert.equal(clicked.busy, 'true', 'The Band button shows it is loading');
   assert.equal(clicked.show, null, 'The show waits for its art');
-  await retry(async () => {
-    if ((await cdp.evaluate(`window.__office.show`)) !== 'band') throw new Error('The band has not started');
-  });
+  await sceneOn(`o.show === 'band'`, 'The band has not started');
   await cdp.evaluate(`window.__office.step(40)`);
   const playing = await showState();
   assert.equal(await cdp.evaluate(`window.__bandLoads`), 5, 'The band art is asked for once per member (the four staff and Mr. T), however often the button is clicked');
@@ -495,9 +512,13 @@ try {
   assert.ok(Object.values(playing.drawn).every(src => /^(front|back)_band_0[1-8]\.webp$/.test(src)), `Every card shows its band drawing: ${JSON.stringify(playing.drawn)}`);
   assert.ok(playing.stage > 0.99, 'The set is up');
   await cdp.evaluate(`window.__office.setParty(true)`);
+  assert.equal(await cdp.evaluate(`window.__office.show`), null, 'The show stops as soon as the party is asked for');
+  await sceneOn('o.partyOn', 'The party has not taken over from the band');
   const partied = await showState();
   assert.deepEqual([partied.show, partied.sim, partied.party, partied.body, partied.pressed], [null, null, true, 'off', 'false'], 'The party stops the show');
-  await cdp.evaluate(`window.__office.setShow('band').then(() => window.__office.step(0.1))`);   // the music follows the beat from the next frame
+  await cdp.evaluate(`window.__office.setShow('band')`);
+  await sceneOn(`o.show === 'band'`, 'The band has not taken over from the party');
+  await cdp.evaluate(`window.__office.step(0.1)`);   // the music follows the beat from the next frame
   const back = await showState();
   assert.deepEqual([back.show, back.party, back.music], ['band', false, true], 'A show stops the party; the band track plays');
   await cdp.evaluate(`document.querySelector('button[data-show="band"]').click()`);
@@ -532,10 +553,16 @@ try {
     throw new Error(`Timed out: ${label}`);
   };
   const fourOn = act => `Object.values(o.sim.state.show?.acts ?? {}).filter(a => a === '${act}').length === 4`;
-  await cdp.evaluate(`document.querySelector('button[data-show="xmas"]').click()`);
-  await retry(async () => {
-    if ((await cdp.evaluate(`window.__office.show`)) !== 'xmas') throw new Error('Christmas has not started');
-  });
+  await cdp.evaluate(`window.__scenes.length = 0; document.querySelector('button[data-show="xmas"]').click()`);
+  await sceneOn(`o.show === 'xmas'`, 'Christmas has not started');
+  const opening = await cdp.evaluate(`({ acts: Object.keys(window.__office.sim.state.show.acts).length, stage: window.__office.stage.state.fade })`);
+  assert.equal(opening.acts, 4, 'Everyone is on their mark when the picture comes back');
+  assert.ok(opening.stage > 0.99, `and the set stands (${opening.stage})`);
+  await sceneOn(`document.body.dataset.scene === 'open'`, 'The picture has not come back');
+  const scenes = await cdp.evaluate('window.__scenes');
+  assert.deepEqual(scenes.map(s => s.phase), ['leaving', 'closing', 'dark', 'opening', 'open'], 'Out of the door, to black, and back');
+  assert.ok(scenes.slice(0, 3).every(s => s.show === null), 'The show is not there before the dark');
+  assert.deepEqual([scenes[2].dark, scenes[3].show, scenes[3].dark, scenes[4].dark], [1, 'xmas', 1, 0], `The change happens on a black screen: ${JSON.stringify(scenes)}`);
   await stepUntil(`${fourOn('xmas')} && o.sim.state.show.beat === 'play'`, 'four carol singers on their marks');
   await cdp.evaluate(`window.__office.step(1)`);   // the last to arrive needs a moment to stop walking
   const carols = await xmasState();
@@ -562,12 +589,11 @@ try {
   })()`);
   assert.deepEqual(blockedNow, { tree: true, amps: false, keyboard: false }, 'The tree blocks the floor; the band\'s amps and keyboard no longer do');
   await cdp.evaluate(`window.__office.setParty(true)`);
+  await sceneOn('o.partyOn', 'The party has not taken over from Christmas');
   const xmasParty = await xmasState();
   assert.deepEqual([xmasParty.show, xmasParty.party], [null, true], 'The party stops Christmas');
   await cdp.evaluate(`window.__office.setShow('xmas')`);
-  await retry(async () => {
-    if ((await cdp.evaluate(`window.__office.show`)) !== 'xmas') throw new Error('Christmas has not restarted');
-  });
+  await sceneOn(`o.show === 'xmas'`, 'Christmas has not restarted');
   assert.equal(await cdp.evaluate(`window.__office.partyOn`), false, 'Christmas stops the party');
   await cdp.evaluate(`document.querySelector('button[data-show="xmas"]').click()`);
   await cdp.evaluate(`window.__office.step(60)`);
@@ -609,9 +635,7 @@ try {
   const murderActs = ['andy:body', 'jazz:murder', 'margo:murder', 'olex:murder'];
   const murderOn = `o.show === 'murder' && Object.entries(o.sim.state.show?.acts ?? {}).filter(([t, a]) => a === (t === 'andy' ? 'body' : 'murder')).length === 4 && o.sim.state.show.beat === 'play'`;
   await cdp.evaluate(`document.querySelector('button[data-show="murder"]').click()`);
-  await retry(async () => {
-    if ((await cdp.evaluate(`window.__office.show`)) !== 'murder') throw new Error('The murder mystery has not started');
-  });
+  await sceneOn(`o.show === 'murder'`, 'The murder mystery has not started');
   await stepUntil(murderOn, 'the body and three investigators on their marks');
   await cdp.evaluate(`window.__office.step(1)`);
   const crime = await murderState();
@@ -656,14 +680,13 @@ try {
   })()`);
   assert.deepEqual(posts, { posts: [true, true, true, true], tree: false }, 'The cordon posts block the floor; the tree no longer does');
   await cdp.evaluate(`window.__office.setParty(true)`);
+  await sceneOn('o.partyOn', 'The party has not taken over from the murder mystery');
   const murderParty = await murderState();
   assert.deepEqual([murderParty.show, murderParty.party], [null, true], 'The party stops the murder mystery');
   await cdp.evaluate(`window.__office.step(0.2)`);
   assert.ok(!(await murderState()).andy.lying, 'Andy gets up for the party');
   await cdp.evaluate(`window.__office.setShow('murder')`);
-  await retry(async () => {
-    if ((await cdp.evaluate(`window.__office.show`)) !== 'murder') throw new Error('The murder mystery has not restarted');
-  });
+  await sceneOn(`o.show === 'murder'`, 'The murder mystery has not restarted');
   assert.equal(await cdp.evaluate(`window.__office.partyOn`), false, 'The murder mystery stops the party');
   await stepUntil(murderOn, 'back on the marks after the party');
   await cdp.evaluate(`document.querySelector('button[data-show="murder"]').click()`);

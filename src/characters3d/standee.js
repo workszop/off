@@ -293,6 +293,12 @@ export function createStandee(type, { resolve = spriteUrl, autoLoad = true } = {
     if (!act) return Promise.resolve(true);   // nothing to fetch
     return once(`act:${name}`, () => allLoaded([loadFrames(act.frames, act.views), loadFrames(['idle'], act.views)]));
   };
+  // The textures of the dance ('dance') or an act that have arrived, so the
+  // page can hand them to the graphics card before they are first shown.
+  const drawings = name => {
+    const { frames, views } = name === 'dance' ? { frames: DANCE_FRAMES, views: ['front', 'back'] } : actFor(name) ?? { frames: [], views: [] };
+    return views.flatMap(view => frames.map(frame => textures[view][frame])).filter(entry => entry?.ready).map(entry => entry.tex);
+  };
   // The drawing to show: the wanted frame, else the view's idle, else the
   // front idle (the first drawing to arrive), else nothing new.
   const ready = (view, frame) => {
@@ -431,7 +437,7 @@ export function createStandee(type, { resolve = spriteUrl, autoLoad = true } = {
     // Staged loading. Each returns a promise that settles when its frames
     // have arrived (true) or failed (false); calling again returns the same
     // promise, or tries again after a failure.
-    loadFirst, loadIdle, loadWalk, loadDance, loadProp, loadAct,
+    loadFirst, loadIdle, loadWalk, loadDance, loadProp, loadAct, drawings,
     load: () => loadIdle().then(idle => loadWalk().then(walk => idle && walk)),
     setProp(value) {
       const prop = NO_PROPS.includes(type) || !PROP_FRAMES.includes(value) ? null : value;

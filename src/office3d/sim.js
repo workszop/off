@@ -27,6 +27,7 @@ import { createEvents, shuffled } from './events.js';
 import { createShows } from './shows.js';
 
 const WALK_SPEED = 1.05, TURN_RATE = 4;
+const HURRY = 1.7;           // how much faster everyone walks when the room is cleared for a scene
 const DRIVE_TURN = 2.2;      // radians a second a character turns in the visitor's hands
 const DRIVE_REST = 4;        // seconds they stand where they were left before going their own way again
 const START = [[-1.2, 0.2], [0.2, -0.6], [1.0, 0.8], [-0.4, 1.6], [2.4, 0.2]];
@@ -323,7 +324,7 @@ export function createSim({ nav, spots, types, phase, landmarks = {}, random = (
       }
       // Give way to anyone close in front. (Not in a donut race: nobody
       // is that polite, and waiting for each other would leave it uneaten.)
-      const ahead = c.busy?.type !== 'donut' && time >= c.pushUntil && cast.some(o => {
+      const ahead = c.busy?.type !== 'donut' && !(exiting && c.shift === 'leaving') && time >= c.pushUntil && cast.some(o => {
         if (o === c || !o.present) return false;
         const ox = o.pos.x - c.pos.x, oz = o.pos.y - c.pos.y, od = Math.hypot(ox, oz);
         return od < 0.75 && (ox * Math.sin(c.heading) + oz * Math.cos(c.heading)) / od > 0.45;
@@ -356,17 +357,38 @@ export function createSim({ nav, spots, types, phase, landmarks = {}, random = (
     c.heading += clamp(angleDelta(c.heading, wantHeading), -TURN_RATE * dt, TURN_RATE * dt);
     const align = Math.max(0, Math.cos(angleDelta(c.heading, wantHeading)));
     c.speed += (wantSpeed * align - c.speed) * Math.min(1, dt * 6);
-    c.pos.x += Math.sin(c.heading) * WALK_SPEED * c.speed * dt;
-    c.pos.y += Math.cos(c.heading) * WALK_SPEED * c.speed * dt;
+    const pace = WALK_SPEED * c.speed * (exiting && c.shift === 'leaving' ? HURRY : 1);
+    c.pos.x += Math.sin(c.heading) * pace * dt;
+    c.pos.y += Math.cos(c.heading) * pace * dt;
   }
 
   // ---- Coming and going ----
   // Staff arrive through the door when their shift starts and walk out of it
   // when it ends, a little apart from each other.
 
+  // Before a scene the room is cleared (clearRoom): everyone but the ghost
+  // walks out, Margo too. `staying` are the types that do not: the one whose
+  // eyes the visitor looks through. Whoever is talking to the visitor stays as well.
+  let exiting = false;
+  let staying = [];
+  let backBy = 0;            // until then people coming back in do so without a word
+  const stays = c => c.type === 'ghost' || c.talkingToVisitor || staying.includes(c.type);
+
+  function walkOut(c) {
+    const chat = c.chat;
+    if (chat) for (const p of [chat.a, chat.b]) { p.chat = null; p.chatReady = time + 10; }
+    if (c.stroll) endStroll(c);
+    c.shift = 'leaving';
+    c.shiftAt = 0;
+    c.look = null;
+    c.line = null;
+    sendTo(c, door.x, door.z);
+    if (!c.path.length) c.fade = -1;
+  }
+
   function updateShifts(dt) {
     for (const c of cast) {
-      if (!isStaff(c.type)) continue;
+      if (c.type === 'ghost') continue;
       // Fading in or out at the door.
       if (c.fade) {
         c.opacity = clamp(c.opacity + c.fade * dt / FADE_S, 0, 1);
@@ -380,8 +402,12 @@ export function createSim({ nav, spots, types, phase, landmarks = {}, random = (
           c.line = null;
           // The guest's next visit is counted from the moment he is out.
           if (c === guest) visit.at = time + guestBetween(GUEST.awayS);
-          else record(`${NAMES[c.type]} went home.`, { kind: 'shift' });
+          else if (!exiting) record(`${NAMES[c.type]} went home.`, { kind: 'shift' });
         }
+        continue;
+      }
+      if (exiting) {
+        if (c.shift === 'in' && !stays(c)) walkOut(c);
         continue;
       }
       const due = onShift(c.type);
@@ -436,7 +462,7 @@ export function createSim({ nav, spots, types, phase, landmarks = {}, random = (
               say(c, pickLine(c.type, ARRIVE_DIALOGUE, guestRandom));
               record(`${NAMES[c.type]} dropped by, did a few rounds of the office and left again.`, { kind: 'guest', every: GUEST.diaryEveryS });
             }
-          } else {
+          } else if (time >= backBy) {
             say(c, pickLine(c.type, ARRIVE_DIALOGUE));
             record(`${NAMES[c.type]} came in.`, { kind: 'shift' });
           }
@@ -780,19 +806,65 @@ export function createSim({ nav, spots, types, phase, landmarks = {}, random = (
     // Office events: trigger('printerJam' | 'meeting' | 'birthday') or
     // dropDonut(x, z). Each returns false if it cannot happen right now
     // (also while a show is on).
-    trigger: type => !shows.current && events.start(type),
-    dropDonut: (x, z) => !shows.current && events.dropDonut(x, z),
+    trigger: type => !shows.current && !exiting && events.start(type),
+    dropDonut: (x, z) => !shows.current && !exiting && events.dropDonut(x, z),
     get event() { return events.current?.type ?? null; },
     // Shows: setShow('band') starts one (false for an unknown key or while
     // one is on); setShow(null) ends it and the office goes back to its day.
-    setShow(key) {
-      if (key !== null) return shows.start(key);
+    // placed: the cast is on its marks from the start instead of walking there.
+    setShow(key, { placed = false } = {}) {
+      if (key !== null) return shows.start(key, { placed });
       if (!shows.current) return false;
       shows.stop();
       events.rest();
       return true;
     },
     get show() { return shows.current; },
+    // Before a scene: everyone walks out through the door, except the types
+    // in `except`. Then gather() puts the scene's cast in the room, or
+    // comeBack() has them walk in again because nothing came of it.
+    clearRoom({ except = [] } = {}) {
+      if (!door) return;
+      if (!exiting) events.stop();
+      exiting = true;
+      staying = except;
+    },
+    get roomClear() { return !exiting || cast.every(c => !c.present || stays(c)); },
+    comeBack() {
+      if (!exiting) return;
+      exiting = false;
+      backBy = time + 4;
+      for (const c of cast) if (c.shift === 'out' && c !== guest && onShift(c.type)) c.shiftAt = time + random() * 2;
+      events.rest();
+    },
+    // Out of sight, between two scenes: Margo and these staff are in the
+    // room at once, spread over the open floor. The guest is out; a show that
+    // wants him calls him in by himself.
+    gather(types) {
+      exiting = false;
+      const put = [];
+      for (const c of cast) {
+        if (stays(c)) { if (c.present) put.push(c); continue; }
+        if (c.stroll) endStroll(c);
+        const here = c === margo || (c !== guest && types.includes(c.type));
+        Object.assign(c, {
+          present: here, opacity: here ? 1 : 0, fade: 0, shift: here ? 'in' : 'out', shiftAt: 0,
+          path: [], spot: null, goal: null, look: null, line: null, chat: null, speed: 0, blocked: 0,
+        });
+        if (c === guest) { visit.due = false; visit.at = Math.max(visit.at, time + guestBetween(GUEST.awayS)); }
+        if (!here) continue;
+        let at = null;
+        for (let i = 0; i < 60; i++) {
+          at = nav.randomFree(random);
+          if (Math.abs(at[0]) < 3.5 && Math.abs(at[1]) < 2.5 && put.every(o => Math.hypot(o.pos.x - at[0], o.pos.y - at[1]) > 1.2)) break;
+        }
+        [c.pos.x, c.pos.y] = at;
+        c.dest = { x: at[0], z: at[1], heading: null, face: null };
+        c.wait = 2 + random() * 4;
+        put.push(c);
+      }
+      events.rest();
+    },
     get time() { return time; },
     // Seconds until the ghost next materialises (0 while it is in the room,
     // Infinity with no ghost in the cast).
@@ -814,7 +886,7 @@ export function createSim({ nav, spots, types, phase, landmarks = {}, random = (
       if (door) updateShifts(dt);
       if (guest) updateGuest();
       if (shows.current) shows.update();
-      else events.update();
+      else if (!exiting) events.update();
       for (const c of cast) if (c.present) tick(c, dt);
       updateSpeech(dt);
     },

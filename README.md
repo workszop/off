@@ -90,16 +90,23 @@ party, the band, Christmas or the murder mystery on, without sound).
 
 ## Shows
 
+The party and every show begin the same way (`src/office3d/transition.js`):
+everyone walks out through the door while the art loads (for up to 5 seconds),
+the picture goes black, the scene is set up in the dark, and it opens with the
+cast in place. It never goes black before the art has arrived, and if the art
+fails to arrive everyone walks back in. Whoever you are talking to or looking
+through stays in the room. `?party=1` and `?show=` skip the walk to the door.
+
 A show takes the office over until it is switched off. The first is the
 garage band: press **Band** and a drum kit, two amps, a keyboard and a mic
-stand rise from the floor in the middle of the room, the lights go down to
+stand are in the middle of the room, the lights are down to
 an evening with two warm spotlights, and Jazz (drums), Olex (guitar and
-mic), Andy (bass) and Margo (keyboard) walk to their marks, and Mr. T comes
+mic), Andy (bass) and Margo (keyboard) are on their marks, and Mr. T comes
 in through the door to take the front of the stage as the frontman: while a
 song plays his card jumps on every second beat, rocks and shakes (a role with
 `wild: true`), and he stands still between songs like everyone else. He
 stays until the show stops, then leaves. The first
-song starts once one of them is on a mark, then the band plays songs with
+song starts as the picture comes back, then the band plays songs with
 breaks in between, when a couple of them talk; the band track plays only
 during songs. Press **Band** again to stop: everyone stays where
 they are, then goes back to their day. A show and the party switch each
@@ -109,14 +116,14 @@ button shows it is busy meanwhile). `?show=band` starts with the band on.
 
 The second show is Christmas: press **Christmas** and a decorated tree (a
 star on top, baubles and a spiral of fairy lights) and two piles of gifts
-rise in the middle of the room, strings of coloured lights unfold high on
+stand in the middle of the room, strings of coloured lights hang high on
 the back and side walls, and the room settles into a cosy evening. Andy,
 Jazz, Olex and Margo put on Santa hats and stand in a row in front of the
 tree singing carols (a synthesised "Jingle Bells", 1857, at 104 BPM), with
 a chat between carols. The lights twinkle on the beat while they sing and
 swell slowly between carols. Band, Christmas and Party switch each other
-off; from the band straight to Christmas the old set goes, the tree comes
-up and everyone walks to the new marks. `?show=xmas` starts with Christmas on.
+off; from the band straight to Christmas the old set goes, everyone walks
+out, and the picture comes back on the tree with the singers in place. `?show=xmas` starts with Christmas on.
 
 The third show is a murder mystery: press **Murder** and a chalk outline
 appears on the floor, four low posts strung with yellow-and-black tape
@@ -175,6 +182,7 @@ To add a show:
 | `src/office3d/stage.js` | A show's set and its spotlights. |
 | `src/office3d/data.js` | Dialogue banks, conversation topics, day phases and staff shifts. |
 | `src/office3d/props.js` | The donut and the birthday cake. |
+| `src/office3d/transition.js` | How a scene begins: the walk out, the black screen, the setup behind it. |
 | `src/office3d/sound.js` | Synthesised ambient sound (Web Audio, no audio files). |
 | `src/office3d/daylog.js` | The Today diary. |
 | `src/office3d/lighting.js` | Time-of-day lighting; blends between phases and then rests. |
